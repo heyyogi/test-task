@@ -1,70 +1,41 @@
-data "aws_ami" "ubuntu" {
-  most_recent = true
-  owners      = ["099720109477"]  # Canonical
+#===== security group for EC2 instance =====#
+resource "aws_security_group" "ec2_sg" {
+    vpc_id = var.vpc_id  
 
-  filter {
-    name   = "name"
-    values = ["ubuntu/images/hvm-ssd/ubuntu-22.04-amd64-server-*"]
-  }
-  filter {
-    name   = "virtualization-type"
-    values = ["h2"]
-  }
+    ingress {
+        from_port = 22
+        to_port = 22
+        protocol = "tcp"
+        cidr_blocks = ["10.0.0.0/16"]
+        }
+    ingress {
+        from_port = 1337
+        to_port = 1337
+        protocol = "tcp"
+        cidr_blocks = ["10.0.0.0/16"]
+        }    
+     egress {
+        from_port = 0
+        to_port = 0
+        protocol = "-1"
+        cidr_blocks = ["0.0.0.0/0"]
+        }
+    tags = {
+        Name = "${var.env}--ec2 security group"
+    }
 }
 
-resource "tls_private_key" "ec2_key" {
-  algorithm = "RSA"
-  rsa_bits  = 4096
-}
+#===== EC2 instance =====#
+resource "aws_instance" "this" {
+    ami = "ami-0b6c6ebed2801a5cb"
+    instance_type = var.instance_type 
+    subnet_id = var.subnet_id
 
-resource "aws_key_pair" "ec2_key" {
-  key_name   = var.key_name
-  public_key = tls_private_key.ec2_key.public_key_openssh
-}
+    vpc_security_group_ids = [aws_security_group.ec2_sg.id]
+    
+    user_data = file("${path.module}/userdata.sh")
 
-resource "aws_instance" "strapi" {
-  ami           = data.aws_ami.ubuntu.id
-  instance_type = var.instance_type
-  subnet_id     = var.private_subnet_id
-  vpc_security_group_ids = [var.sg_id]
-  key_name      = aws_key_pair.ec2_key.key_name
-  associate_public_ip_address = false
-
-  user_data = <<-EOF
-    #!/bin/bash
-    apt-get update -y
-    apt-get install -y docker.io
-    systemctl start docker
-    systemctl enable docker
-    usermod -aG docker ubuntu
-
-    mkdir -p /app/strapi
-    cd /app/strapi
-    docker run -d -p 1337:1337 \
-      -v $(pwd)/data:/opt/app/.tmp \
-      strapi/strapi:latest
-    EOF
-  tags = { Name = "strapi-ec2" }
-}
-
-resource "aws_lb_target_group" "strapi_tg" {
-  name     = "strapi-tg"
-  port     = 1337
-  protocol = "HTTP"
-  vpc_id   = var.vpc_id
-
-  health_check {
-    path                = "/admin"  # Strapi admin
-    matcher             = "200"
-    interval            = 30
-    timeout             = 5
-    healthy_threshold   = 2
-    unhealthy_threshold = 3
-  }
-}
-
-resource "aws_lb_target_group_attachment" "strapi_attach" {
-  target_group_arn = aws_lb_target_group.strapi_tg.arn
-  target_id        = aws_instance.strapi.id
-  port             = 1337
+    tags = {
+        Name = "Strapi-ec2-instance"
+    }
 }
